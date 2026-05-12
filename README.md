@@ -1,49 +1,43 @@
 # Swarm
 
-Autonomous research-drone fleet for multi-agent production systems.
-Each drone is a persistent process that registers with a central
-coordinator, claims work from a shared queue, executes against the
-substrate, and pushes follow-up directives back to the queue.
-Multiple drones coordinate via shared vector-DB state and a
-biomimetic "Boid Flocking Matrix" (Vector Entanglement) that pushes
-each drone toward orthogonal research angles to avoid duplicate
+Autonomous research-drone fleet. Each drone is a persistent process
+that registers with a central coordinator, claims work from a shared
+queue, executes a research pipeline (search → scrape → extract →
+synthesize → ingest), and pushes follow-up directives back to the
+queue. Multiple drones coordinate via shared vector-DB state and a
+"Boid Flocking Matrix" that pushes each drone toward orthogonal
+research angles so the swarm doesn't burn cycles on overlapping
 work.
 
-This repo is the **drone client + the surface design**. The
-coordinator backend it talks to is a set of MCP tools added to
-PhaseShift Engine (separate quarantined repo). The Command Center
-UI that drives the swarm lives in
+This repo is the **drone client**. The coordinator backend is a set
+of MCP tools running inside PhaseShift Engine. The Command Center UI
+that operates the swarm lives in
 [Context-Continuum/command-center](https://github.com/Context-Continuum/command-center).
 
 See **[DESIGN.md](./DESIGN.md)** for the architecture, MCP tool
 surface, atomicity model, and GPU-mutex strategy.
 
-## History
-
-The original swarm ran on a prior memory-engine substrate
-(Claude Memory Engine era) and was operationally proven across
-multiple research deployments. The architecture was deliberately
-left as a porting exercise rather than maintained against a dying
-backend.
-
-This repo is the **port of that swarm to PhaseShift Engine's MCP
-surface** — same drone semantics, new substrate, native
-integration with the cluster's existing coordination primitives
-(pull-routing, trio observation substrate, hook telemetry sink).
-
 ## Status
 
-**V0 ported.** The research drone client (`research_daemon.py`) is
-mechanically ported from the original Claude Memory Engine HTTP
-shape to PhaseShift Engine's MCP `tools/call` JSON-RPC envelope.
-All eight substrate-side tools (`register_drone`, `claim_task`,
+**V0 live.** The drone client (`research_daemon.py`) connects to
+PhaseShift Engine over the MCP `tools/call` JSON-RPC envelope and
+runs as a long-lived poller — register, claim a queued task, execute
+the research pipeline (search → scrape → extract → synthesize →
+ingest), then push a bounded follow-up onto the queue.
+
+Eight substrate-side tools — `register_drone`, `claim_task`,
 `update_task`, `heartbeat_task`, `deploy_task`, `hive_status`,
-`gpu_acquire`, `gpu_release`) live in PhaseShift Engine on the
-`claude/swarm-mcp-tools` branch (Phase 1 of the port).
+`gpu_acquire`, `gpu_release` — live inside PSE and provide the
+queue, heartbeat sweeper, GPU mutex, and hive-snapshot primitives.
+
+Multi-drone parallelism, flocking-matrix orthogonalization, and
+bounded-drift dedup are all verified working end-to-end against a
+running PSE daemon. Drift-depth tuning, multi-machine GPU mutex,
+and sweeper-interval calibration are still under iteration as
+real workloads land.
 
 Pre-flight smoke at `smoke.py` exercises every substrate call end-
-to-end against a running PSE daemon — runs in seconds, no Ollama
-or web access required.
+to-end — runs in seconds, no Ollama or web access required.
 
 ## Running
 

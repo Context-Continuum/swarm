@@ -376,25 +376,18 @@ STRUCTURE (mandatory, in this exact order):
 
 1. A single line starting with "ABSTRACT: " followed by an EXHAUSTIVE dual-termed enumeration of technical terms from the sources. Target 40-70 distinct keyword phrases, comma-separated, ~600-900 characters.
 
-     DUAL-TERM RULE: for every concept you include, cover BOTH the specific identifier AND the general/colloquial vocabulary a user might search with. Do not pick one form; include both (or all three) together in the abstract. Examples applied to this project's domain:
+     DUAL-TERM RULE: for every concept you include, cover BOTH the specific identifier AND the general/colloquial vocabulary a user might search with. Do not pick one form; include both (or all three) together in the abstract.
 
-     PROJECT SYNONYM REFERENCE (include relevant pairs together):
-       - research_daemon, drone, research drone, swarm worker, worker process
-       - synthesize, reduce (as in map-reduce), merge, consolidate
-       - extract, map (as in map-reduce), scrape
-       - Monad block, HolographicBlock, .leg3 file, vector record, memory block
-       - inbox proposal, audit record, work item, approval queue item
-       - session_token, X-Session-Token, auth token, agent session token
-       - engine, backend, raytracer service, claude_memory_engine container
-       - crew, swarm, drone pool
-       - hive, task queue, approval channel
-       - MCP server, MCP binary, claude_mcp_server.exe, stdio bridge
-       - preflight, port guard, preboot check
-       - WAL, write-ahead log, journal mode
-       - abstract-first retrieval, embedder window, 128-token truncation
-       - cancel-safe, cancellation safety (Rust/tokio context)
+     GENERIC DUAL-TERM PATTERNS — apply these patterns to terms that ACTUALLY appear in the SOURCES below:
+       - underscore_identifier AND space-separated phrase (e.g. "access_token" AND "access token")
+       - product/library name AND its colloquial role (e.g. specific-product-name AND "push notification gateway")
+       - function/method name AND what it does (e.g. "showNotification()" AND "display banner notification")
+       - file extension AND file type (e.g. ".csv" AND "comma-separated values")
+       - error string AND human-readable cause (e.g. "ECONNREFUSED" AND "connection refused")
+       - protocol acronym AND expanded form (e.g. "VAPID" AND "Voluntary Application Server Identification")
+       - container/process name AND its colloquial role
 
-     General rule beyond the table: every source-token belongs verbatim, AND for each concept think "what other words would another developer use to search for this?" and include those too. Common patterns: underscore_identifier AND space-separated phrase; noun AND verb form; .file-extension AND "type of file"; container-process name AND colloquial role.
+     CRITICAL ANTI-CONTAMINATION RULE: every keyword in the ABSTRACT must derive from the SOURCE EXTRACTS BELOW for THIS research topic. Do NOT import vocabulary from unrelated domains. If a term does not appear (verbatim or as a near-synonym of something) in the sources, it does not belong in the abstract. The ABSTRACT is a fingerprint of THIS document, not a generic glossary.
 
      Err heavily on the side of over-enumeration. Too many keywords is fine; too few loses retrieval coverage when agents search with plausible-but-different vocabulary. No prose, no sentences. Just comma-separated terms.
 
@@ -485,18 +478,34 @@ def fetch_entanglement_context(topic):
     trajectories. Used by the Boid Flocking Matrix to push this drone
     toward orthogonal queries vs siblings.
 
-    Port note: PSE's `recall` MCP tool returns `{"hits": [...]}`
-    where each hit has top-level `text` + `score` + payload fields,
-    not the CME `{"matches": [{"topic": ..., "content": ...}]}` shape.
-    We extract topic-like signals from the recalled hit text or
-    payload."""
+    Port note: PSE's `recall` MCP tool returns `{"results": [...]}`
+    where each hit has top-level `text` + `score` + `similarity` +
+    payload fields, not the CME `{"matches": [{"topic": ...,
+    "content": ...}]}` shape. We extract topic-like signals from the
+    recalled hit text or payload.
+
+    2026-05-11 port-bug fixes:
+      (1) The previous code read `data.get("hits", [])` — PSE actually
+          returns `results`, not `hits`. That mismatch meant the
+          function ALWAYS returned empty, so flocking never fired
+          regardless of how many sibling blocks were in the store.
+      (2) The prior `min_score=0.5` gate was calibrated for BGE-768
+          dense embeddings (scores ~0.5-0.9 for related text). On
+          HashEmbedder (384d keyword-bag), even topically-identical
+          text scores ~0.2-0.6 and "same domain, different angle"
+          content goes negative. Gate is dropped; recall is already
+          sorted by score (best first), and the LLM's own discretion
+          handles the entanglement weighting from there.
+    """
     try:
         data = mcp_call("recall", {
             "query": topic,
             "limit": 3,
-            "min_score": 0.5,
         }, timeout=5)
-        hits = data.get("hits", [])
+        # PSE returns `results`; CME-era code looked for `hits`. Keep
+        # `hits` as a fallback in case a future PSE response shape
+        # restores it, but prefer `results`.
+        hits = data.get("results") or data.get("hits") or []
         # Extract topic-like signals — title from payload if available,
         # else first 80 chars of recalled text.
         overlap_vectors = []
@@ -842,14 +851,20 @@ Return ONLY the follow-up search topic, nothing else. Keep it under 15 words."""
             if candidate and len(candidate) > 5:
                 # Dedup check: ask PSE to recall on the candidate; if any
                 # hit scores > 0.3, skip — we already have coverage.
-                # Port note: PSE returns `hits[]` with top-level `score`.
+                # Port note: PSE returns `results[]` (not `hits[]`) with
+                # top-level `score` + `similarity`. 2026-05-11 fix:
+                # reading `hits` here was silently returning empty, so
+                # the dedup gate was DEAD — every candidate accepted
+                # regardless of overlap. That's why drift narrows on
+                # one axis even when the next hop is near-identical to
+                # an earlier one.
                 best_score = 0.0
                 try:
                     dedup_data = mcp_call("recall", {
                         "query": candidate,
                         "limit": 1,
                     }, timeout=5)
-                    hits = dedup_data.get("hits") or []
+                    hits = dedup_data.get("results") or dedup_data.get("hits") or []
                     if hits:
                         best_score = hits[0].get("score", 0.0)
                 except Exception as e:
